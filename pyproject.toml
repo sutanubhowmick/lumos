@@ -1,0 +1,71 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lumos-agent"  # "lumos" on PyPI belongs to another project
+dynamic = ["version"]
+description = "Checks what a public company says in its annual report against the record"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Sutanu Bhowmick", email = "sutanu@sutanubhowmick.com" },
+]
+requires-python = ">=3.11"
+keywords = ["due diligence", "SEC", "EDGAR", "agentic AI", "financial analysis"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Office/Business :: Financial :: Investment",
+]
+dependencies = [
+    "anthropic>=2.25,<3",
+    "python-dotenv>=1.0",
+    "requests>=2.31",
+    "streamlit>=1.69,<2",
+    "typesafe-sdk>=0.7.6,<0.8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff==0.16.7",
+]
+
+[project.scripts]
+lumos = "lumos.cli:main"
+
+[project.urls]
+Repository = "https://github.com/sutanubhowmick/lumos"
+Issues = "https://github.com/sutanubhowmick/lumos/issues"
+Changelog = "https://github.com/sutanubhowmick/lumos/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/lumos/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lumos"]
+
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "tests", "README.md", "CHANGELOG.md"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["lumos"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-ra"
