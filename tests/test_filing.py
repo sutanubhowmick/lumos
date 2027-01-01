@@ -1,6 +1,6 @@
-from fakes import FILLER, TEXT, filing
+from fakes import FILLER, TEXT, filing, newer
 
-from lumos.filing import Filing, changed, to_text
+from lumos.filing import Filing, changed, event_items, gist, to_text
 
 
 def test_html_becomes_one_line_for_each_paragraph_and_table_row():
@@ -101,3 +101,84 @@ def test_a_long_paragraph_gives_every_match_in_whole_sentences():
     first, second = Filing(general + calm + real).passages("investigat")
     assert first["text"].startswith("Like every") and first["text"].endswith("our lamps.")
     assert second["text"].startswith("Our lawyers") and second["text"].endswith(real)
+
+
+# ---- what came after the 10-K
+
+LONG = "Sales of lamps went up and costs went down in the whole of this period. " * 90
+
+
+def test_both_parts_of_a_10q_are_told_apart():
+    text = newer(
+        f"Item 6. Exhibits 51\nWords we use often\nItem 1. Financial Statements\nA table\n"
+        f"Item 2. Management's Discussion\n{LONG}\nItem 1. Legal Proceedings\nA case\n"
+        "Item 2. Unregistered Sales of Equity Securities\nNone at all"
+    )
+    sections = text.sections
+    assert "A table" in sections["Part I, Item 1"] and "A case" in sections["Part II, Item 1"]
+    assert "None at all" in sections["Part II, Item 2"]
+    assert "Words we use" in sections["Opening pages"] and "Whole filing" not in sections
+
+
+def test_page_headers_without_a_title_belong_to_the_part_named_above():
+    text = newer(f"PART I\nItem 2\nOur results\n{LONG}\nPART II\nItem 1A\nOur dangers")
+    assert "Our results" in text.sections["Part I, Item 2"]
+    assert "Our dangers" in text.sections["Part II, Item 1A"]
+
+
+def test_a_10q_without_headers_is_read_as_a_whole():
+    assert list(newer(LONG).sections) == ["Whole filing"]
+
+
+def test_an_event_report_loses_its_cover_exhibits_and_signature():
+    body = "On May 4, 2026, the finance chief resigned. He had been with us since the year 2011."
+    eight = {
+        "form": "8-K",
+        "filed": "2026-05-05",
+        "items": "5.02,9.01",
+        "url": "https://sec.test/e",
+    }
+    page = f"FORM 8-K\nItem 5.02. Departure of Directors\n{body}\nItem 9.01\nList\nSIGNATURE\nX"
+    text = newer()
+    name, items = text.add_event(page, eight)
+    assert (name, items) == ("8-K of 2026-05-05", {"5.02": body})
+    assert text.add_event(page, eight)[0] == "8-K of 2026-05-05 (2)"
+    start, _ = text.find("the finance chief resigned")
+    assert text.source(start) == {"section": name, "url": "https://sec.test/e"}
+    assert gist(body, 50) == "On May 4, 2026, the finance chief resigned."
+
+
+def test_event_reports_in_other_forms():
+    on_one_line = "We bought the lamp maker Glow for $40 million. " * 8
+    event = {"form": "8-K", "items": "8.01,9.01"}
+    assert event_items(f"Item 2.01. {on_one_line}", event)["2.01"].startswith("We bought")
+    bare = "the Exchange Act.\npursuant to Section 13(a) of the Act.\nRates\nThey rose by 4%."
+    assert event_items(bare, event) == {"8.01": "Rates\nThey rose by 4%."}
+    notice = "Cover\nPART III — NARRATIVE\nWe need more time.\nPART IV — OTHER\nA name"
+    assert event_items(notice, {"form": "NT 10-K"}) == {"late": "We need more time."}
+
+
+def test_sentences_of_another_text_are_sorted_into_old_and_new():
+    old = "Revenue is what we get for lamps, shades and repairs of both."
+    text = filing(f"{TEXT}\n{old}")
+    new = "In May 2026 we stopped making shades in Ohio."
+    assert text.not_in(f"{old} {new}") == ([old], [new])
+    assert text.not_in(f"(6) {old}") == ([old], [])  # a loose number is not news
+
+
+def test_a_warning_with_a_word_changed_is_not_new():
+    old = (
+        "Attacks by foreign states against us, our customers and our suppliers have and may "
+        "continue to intensify in times of conflict."
+    )
+    text = filing(f"{TEXT}\n{old}")
+    reworded = old.replace("have and may", "have increased and may")
+    assert text.not_in(reworded) == ([reworded], [])
+    for news in (
+        old.replace("have and may", "have and may not"),
+        old.replace("our suppliers have", "our 3 suppliers have"),
+        old.replace("in times of", "and were worse in times of"),
+        old.replace("may continue to", "did"),  # no warning any more
+        "Attacks by foreign states may harm our customers.",
+    ):
+        assert text.not_in(news) == ([], [news])

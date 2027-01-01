@@ -54,3 +54,27 @@ def test_good_answers_are_kept_when_one_fails(tmp_path):
         judge.ask([("bad", QUESTIONS), ("a", QUESTIONS)])
     judge.ask([("a", QUESTIONS)])
     assert client.asked.count("a") == 1
+
+
+@pytest.mark.parametrize(
+    ("worse", "over", "still", "expected"),
+    [
+        (0.9, 0.1, 0.9, "got worse"),
+        (0.7, 0.1, 0.9, "still true"),  # not sure enough to say that it got worse
+        (0.7, 0.1, 0.2, "unclear"),
+        (0.1, 0.9, 0.1, "resolved"),
+        (0.1, 0.6, 0.1, "unclear"),
+        (0.1, 0.8, 0.7, "still true"),  # one part is over and another is not
+        (0.95, 0.9, 0.1, "got worse"),
+    ],
+)
+def test_what_became_of_a_finding(worse, over, still, expected):
+    answer = {"worse": worse, "over": over, "still": still}
+    assert jev.follow_up(answer) == expected
+
+
+def test_the_questions_about_a_10q_do_not_ask_about_a_year():
+    assert jev.LATER_CHECKS.keys() == jev.CHECKS.keys()
+    asked = str([question for _, *question in jev.LATER_CHECKS.values()])
+    assert "`months` up to `year_end`" in asked
+    assert "year of this report" not in asked and "year that ended" not in asked

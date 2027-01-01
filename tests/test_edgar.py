@@ -83,3 +83,32 @@ def test_a_refusal_by_the_sec_names_the_setting(monkeypatch):
     sec.session = SimpleNamespace(get=lambda *a, **k: SimpleNamespace(status_code=403, ok=False))
     with pytest.raises(LumosError, match="SEC_USER_AGENT"):
         sec.get("https://sec.test")
+
+
+def test_what_came_after_the_10k():
+    rows = [
+        ("8-K", "E-2", "e.htm", "2026-10-05", "2026-10-06"),
+        ("10-Q", "Q-3", "q.htm", "2026-09-30", "2026-10-30"),
+        ("NT 10-Q", "L-1", "l.htm", "2026-06-30", "2026-08-10"),
+        ("10-Q", "Q-2", "p.htm", "2026-06-30", "2026-08-20"),
+        NEW,
+        ("8-K", "E-1", "d.htm", "2026-01-20", "2026-01-21"),
+        ("10-Q", "Q-0", "o.htm", "2025-09-30", "2025-10-30"),
+    ]
+    about = company(listing(*rows) | {"items": ["5.02,9.01"] + [""] * 6})
+    report = {"period": "2025-12-31", "filed": "2026-02-01"}
+    quarters, events = Pages({}).since(about, report)
+    assert [q["accession"] for q in quarters] == ["Q-3", "Q-2"]
+    assert [(e["accession"], e["form"], e["items"]) for e in events] == [
+        ("E-2", "8-K", "5.02,9.01"),
+        ("L-1", "NT 10-Q", ""),
+    ]
+
+
+def test_a_10q_is_read_with_its_address():
+    quarter = {"accession": "A-1", "document": "q.htm", "period": "2026-09-30", "filed": ""}
+    found = Pages({f"{FOLDER}/q.htm": "<p>Item 1A. Risk Factors</p>"}).read_newer(
+        {"cik": 7}, quarter
+    )
+    assert found.url.endswith("q.htm") and "Part II, Item 1A" in found.sections
+    assert not Pages({}).read_newer({"cik": 7}, None).url

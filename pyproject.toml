@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "lumos-agent"  # "lumos" on PyPI belongs to another project
 dynamic = ["version"]
-description = "Checks what a public company says in its annual report against the record"
+description = "Checks what a public company says in its annual report against the record, and what has happened since"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

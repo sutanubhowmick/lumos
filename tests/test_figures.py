@@ -1,5 +1,5 @@
 import pytest
-from fakes import FACTS, facts, number
+from fakes import FACTS, facts, months, number
 
 from lumos import figures
 
@@ -100,3 +100,68 @@ def test_an_earlier_year_that_was_changed_is_a_sign():
 )
 def test_show(value, unit, said):
     assert figures.show(value, unit) == said
+
+
+# ---- a part of a year
+
+QUARTER = {"accession": "Q-3", "period": "2026-09-30"}
+YEAR = figures.from_filing(FACTS, REPORT)
+
+
+def test_the_months_of_a_10q_stand_next_to_the_same_months_a_year_earlier():
+    whole, last = figures.from_quarter(FACTS, QUARTER, YEAR)
+    assert (whole.span, whole.ends) == ("9 months", ["2026-09-30", "2025-09-30"])
+    assert whole.years["revenue"] == [60e6, 75e6] and last.years["revenue"] == [20e6, 26e6]
+    assert whole.row("revenue") == (
+        "Revenue: 9 months to 2026-09-30: $60.00 million; 9 months to 2025-09-30: $75.00 million "
+        "(change: -20.0%)"
+    )
+    signs, _ = figures.warning_signs(whole)
+    assert [sign["title"] for sign in signs] == ["Revenue fell"]
+    assert whole.a_year_earlier().years["net_income"] == [-3e6]
+
+
+def test_what_is_owned_is_compared_with_last_years_10q_and_not_with_the_year_end():
+    def owned(accession, form, *values):
+        return {
+            "AccountsReceivableNetCurrent": {
+                "units": {
+                    "USD": [
+                        {"end": end, "val": value, "accn": accession, "form": form}
+                        for end, value in values
+                    ]
+                }
+            }
+        }
+
+    now = owned("Q-3", "10-Q", ("2026-09-30", 9e6), ("2025-12-31", 5e6))
+    then = owned("Q-0", "10-Q", ("2025-09-30", 8e6), ("2024-12-31", 4e6))
+    whole, _ = figures.from_quarter(facts(months("Revenues", 60e6, 75e6), now, then), QUARTER, YEAR)
+    assert whole.years["receivables"] == [9e6, 8e6]
+    assert whole.value("days_to_collect") == pytest.approx(273 * 9 / 60)
+    assert whole.row("receivables").startswith("Unpaid customer bills: 2026-09-30: $9.00 million")
+
+
+@pytest.mark.parametrize(
+    ("days", "said"), [(90, "3 months"), (181, "6 months"), (84, "12 weeks"), (252, "36 weeks")]
+)
+def test_companies_that_count_in_weeks_are_not_given_months(days, said):
+    assert figures._length(days) == said
+
+
+def test_a_10q_without_numbers_at_the_sec_still_has_a_length():
+    whole, last = figures.from_quarter(facts(), QUARTER, YEAR)
+    assert (whole.span, whole.years, last) == ("9 months", {}, None)
+
+
+def test_a_part_of_the_costs_does_not_make_a_gross_profit():
+    costs = [number("Revenues", 110e6), number("CostOfRevenue", 60e6)]
+    assert figures.from_filing(facts(*costs), REPORT).value("gross_margin") == pytest.approx(
+        45.45, abs=0.01
+    )
+    insurer = figures.from_filing(facts(*costs, number(figures.CLAIMS, 40e6)), REPORT)
+    assert not {"cost_of_revenue", "gross_profit", "gross_margin"} & insurer.years.keys()
+    now = facts(months("Revenues", 60e6, 75e6), months("CostOfRevenue", 5e6, 6e6))
+    assert "gross_profit" not in figures.from_quarter(now, QUARTER, YEAR)[0].years
+    with_costs = figures.from_filing(facts(*costs), REPORT)
+    assert "gross_profit" in figures.from_quarter(now, QUARTER, with_costs)[0].years

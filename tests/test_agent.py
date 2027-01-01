@@ -27,7 +27,7 @@ def make(tmp_path):
         numbers = figures.from_filing(FACTS, vars(filing()))
         number = store.start(db, company, filing())
         brain = brain or Brain()
-        return agent.Case(db, number, company, filing(), numbers, brain, Judge(**answers))
+        return agent.Annual(db, number, company, filing(), numbers, brain, Judge(**answers))
 
     return build
 
@@ -194,7 +194,7 @@ def test_a_first_filing_has_nothing_to_compare_with(tmp_path):
 def test_every_tool_the_agent_is_offered_exists():
     offered = agent.tools(filing(), figures.from_filing(FACTS, vars(filing())))
     for tool in offered:
-        assert callable(getattr(agent.Case, tool["name"]))
+        assert callable(getattr(agent.Annual, tool["name"]))
         assert tool["strict"] and tool["input_schema"]["additionalProperties"] is False
 
 

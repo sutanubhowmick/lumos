@@ -38,6 +38,9 @@ another formula never makes it false, and you need not find the company's formul
 - a rounded number: 8.7 billion may be written as 9 billion
 - cash paid against cost charged, or gross against net
 - another period or another date
+- an amount on one day, such as debt or cash at the end of the year, against a sentence about the \
+whole year. Interest is paid on the debt of every day, so debt that is lower at the year end never \
+makes "higher debt balances" false, and you need not find the average
 - with or without the share of minority owners
 Answer true if one of them fits what is written. If you would have to invent facts to save the \
 sentence, answer false.

@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from lumos.filing import Filing
+from lumos.filing import Filing, Newer
 
 FILLER = "The company may suffer harm if any of these risks becomes real in some coming year. " * 80
 TEXT = f"""Item 1. Business
@@ -20,6 +20,21 @@ Lamp segment sales 80 70 65
 In May we received a subpoena from the Department of Justice about the prices of our lamps.
 Our loss came from a fire that closed the factory for five months of the fiscal year."""
 
+NEWER = f"""Item 1. Financial Statements
+The fire closed the factory again in July, and repairs had cost $4 million by September 30.
+Item 2. Management's Discussion and Analysis
+Revenue fell 20% to $60 million in the nine months because the factory stood still in summer.
+{FILLER}
+Item 1. Legal Proceedings
+In August the Department of Justice closed its investigation of our prices."""
+EVENT = """FORM 8-K
+Item 5.02. Departure of Directors or Certain Officers.
+On October 5, 2026, our chief executive Ann Light told the board that she will leave in March.
+Item 9.01 Exhibits
+None.
+SIGNATURES
+Ann Light"""
+
 YES = {"same": 0.99, "explains": 0.99, "backed": 0.99, "depends": 0.99, "yes": 0.01, "doubts": 0.01}
 SUPPORTED = {"enough": 0.9, "agrees": 0.9, "conflicts": 0.1}
 CONTRADICTED = {"enough": 0.9, "agrees": 0.1, "conflicts": 0.95}
@@ -29,6 +44,26 @@ def filing(text=TEXT, period="2025-12-31"):
     return Filing(
         text, url="https://sec.test/a.htm", accession="A-1", period=period, filed="2026-02-01"
     )
+
+
+def newer(text=NEWER, period="2026-09-30"):
+    return Newer(
+        text, url="https://sec.test/q.htm", accession="Q-3", period=period, filed="2026-10-30"
+    )
+
+
+def months(tag, now, before, length="01-01", accession="Q-3"):
+    """A tag as a 10-Q gives it: some months up to September 30, and the same a year earlier."""
+    return {
+        tag: {
+            "units": {
+                "USD": [
+                    {"start": f"{y}-{length}", "end": f"{y}-09-30", "val": v, "accn": accession}
+                    for y, v in ((2026, now), (2025, before))
+                ]
+            }
+        }
+    }
 
 
 def number(tag, *values, start=True, unit="USD", accession="A-1"):
@@ -45,7 +80,10 @@ def number(tag, *values, start=True, unit="USD", accession="A-1"):
 def facts(*tags):
     joined = {}
     for tag in tags:
-        joined |= tag
+        for name, about in tag.items():
+            units = joined.setdefault(name, {"units": {}})["units"]
+            for unit, entries in about["units"].items():
+                units.setdefault(unit, []).extend(entries)
     return {"facts": {"us-gaap": joined}}
 
 
@@ -54,6 +92,9 @@ FACTS = facts(
     number("NetIncomeLoss", -5e6, 4e6, 3e6),
     number("NetCashProvidedByUsedInOperatingActivities", -20e6, 15e6, 12e6),
     number("Assets", 200e6, 190e6, 180e6, start=False),
+    months("Revenues", 60e6, 75e6),
+    months("Revenues", 20e6, 26e6, length="07-01"),
+    months("NetIncomeLoss", 2e6, -3e6),
 )
 
 
@@ -93,8 +134,9 @@ class Brain:
 
 
 class Sec:
-    def __init__(self, new=TEXT, old=None):
+    def __init__(self, new=TEXT, old=None, newer=None, events=()):
         self.texts = {"2025-12-31": new} | ({"2024-12-31": old} if old else {})
+        self.newer, self.events = newer, events
 
     def company(self, ticker):
         return {"ticker": ticker, "cik": 1, "name": "Lamp Co", "sic": 3640, "industry": "LAMPS"}
@@ -107,3 +149,14 @@ class Sec:
 
     def facts(self, company):
         return FACTS
+
+    def since(self, company, report):
+        quarter = {"accession": "Q-3", "period": "2026-09-30", "filed": "2026-10-30"}
+        event = {"form": "8-K", "period": "2026-10-05", "filed": "2026-10-06", "items": "5.02"}
+        return [quarter] if self.newer else [], [event for _ in self.events]
+
+    def read_newer(self, company, quarter):
+        return newer(self.newer) if quarter else Newer()
+
+    def read_event(self, company, event):
+        return self.events[0], "https://sec.test/e.htm"

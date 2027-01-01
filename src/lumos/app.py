@@ -16,6 +16,14 @@ VERDICTS = {  # in the order they are shown
     "supported": ("🟢", "Other evidence in the filing agrees"),
     "no data": ("⚪", "The filing gives nothing to test it with"),
 }
+NEWS = {  # what became of a finding, in the order they are shown
+    "got worse": ("🔴", "The newer filings show that it got worse for the company"),
+    "still true": ("🔵", "It is still so, good or bad"),
+    "unclear": ("🟡", "There is news, but it does not settle what became of it"),
+    "resolved": ("🟢", "The newer filings say that the problem is over"),
+    "not seen again": ("🟢", "The same rule finds nothing in the newer numbers"),
+    "no news": ("⚪", "The agent found nothing about it in the newer filings"),
+}
 COLORS = {
     "customer": "#cfe2ff",
     "supplier": "#ffe0c2",
@@ -43,22 +51,23 @@ def quoted(finding, report):
     elif where:
         words = text.split("\n")[0].split()
         start = in_url(" ".join(words[:14]), safe="").replace("-", "%2D")  # fewer are not unique
-        st.caption(f"{where} · [find it in the filing]({report['url']}#:~:text={start})")
+        url = finding.get("url") or report["url"]
+        st.caption(f"{where} · [find it in the filing]({url}#:~:text={start})")
 
 
 def main():
     st.set_page_config(page_title="Lumos", page_icon="🔦", layout="wide")
     st.title("🔦 Lumos")
     st.caption(
-        "Checks what a public company says in its annual report against the record. "
-        "It is a research tool and gives no investment advice."
+        "Checks what a public company says in its annual report against the record, and what has "
+        "happened since. It is a research tool and gives no investment advice."
     )
     with st.sidebar:
         with st.form("start", border=False):
             ticker = st.text_input("Ticker", placeholder="KO").strip()
             limit = st.number_input("Stop at this cost ($)", 0.05, 20.0, 1.0, 0.25)
             started = st.form_submit_button("Investigate", type="primary", width="stretch")
-        st.caption("Takes three to six minutes. Leave this page open while it works.")
+        st.caption("Takes five to fifteen minutes. Leave this page open while it works.")
     if started and ticker:
         watch(ticker, limit)
     elif started:
@@ -112,7 +121,7 @@ def show(report):
     st.header(f"{plain(report['company'])} ({plain(report['ticker'])})")
     st.markdown(
         f"[10-K for the year to {report['period']}]({report['url']}), filed {report['filed']}. "
-        f"Cost: \\${report['cost']:.2f}."
+        f"{newest(report)} Cost: \\${report['cost']:.2f}."
     )
     if report["status"] != "done":
         why = report["problem"] or "It may still be running, or the program was closed."
@@ -121,10 +130,13 @@ def show(report):
     st.markdown(f"Claims checked: {len(claims)}  \n" + " &nbsp; ".join(said))
 
     if report["points"]:
-        st.subheader("What a careful reader should know")
-        for point in report["points"]:
-            source = " ".join(point["based_on"]) or "reported numbers"
-            st.markdown(f"- {plain(point['text'])} `{source}`")
+        since = [point for point in report["points"] if point["since"]]
+        if since:
+            st.subheader(f"What has happened since {report['period']}")
+            write(since)
+            st.caption("From quarterly and event reports. Their numbers are not audited.")
+        st.subheader(f"What a careful reader should know about the year to {report['period']}")
+        write([point for point in report["points"] if not point["since"]])
         st.caption("Written by Claude. The codes name the findings that each point rests on.")
         if quotes := found.get("quote"):
             with st.expander(f"Quotes behind the summary ({len(quotes)})"):
@@ -134,8 +146,10 @@ def show(report):
 
     changes = len(found.get("new", [])) + len(found.get("gone", []))
     flags = len(found.get("sign", [])) + len(found.get("passage", []))
+    news = sum(len(found.get(k, [])) for k in ("update", "later_sign", "later_passage", "event"))
     tabs = st.tabs(
         [
+            f"Since then ({news})",
             f"Claims ({len(claims)})",
             f"Red flags ({flags})",
             f"What changed ({changes})",
@@ -145,18 +159,114 @@ def show(report):
         ]
     )
     with tabs[0]:
-        show_claims(claims, report)
+        show_since(found, report)
     with tabs[1]:
-        show_flags(found, report)
+        show_claims(claims, report)
     with tabs[2]:
-        show_changes(found, report)
+        show_flags(found, report)
     with tabs[3]:
-        show_links(found.get("link", []), report)
+        show_changes(found, report)
     with tabs[4]:
-        show_numbers(report["figures"])
+        show_links(found.get("link", []), report)
     with tabs[5]:
+        show_numbers(report)
+    with tabs[6]:
         for step in report["steps"]:
             st.markdown(f"{MARKS[step['kind']]} {plain(step['text'])}")
+
+
+def write(points):
+    for point in points:
+        source = " ".join(point["based_on"]) or "reported numbers"
+        st.markdown(f"- {plain(point['text'])} `{source}`")
+
+
+def newest(report):
+    """Says how up to date the report is."""
+    if report["newer"] is None:
+        return "**Newer filings were not read.** Investigate again to add them."
+    if not report["newer"]:
+        return "No quarterly report had come out since."
+    return (
+        f"Newest quarterly report: [10-Q for the {report['newer_span']} to {report['newer']}]"
+        f"({report['newer_url']}), filed {report['newer_filed']}."
+    )
+
+
+def show_since(found, report):
+    if report["newer"] is None:
+        st.info("This report was made before Lumos could read newer filings. Investigate again.")
+        return
+    if report["newer"]:
+        st.markdown("**New warning signs in the newer numbers.** The same fixed rules.")
+        show_signs(found.get("later_sign", []), report)
+        st.markdown("**New problems named in the 10-Q.**")
+        for passage in found.get("later_passage", []):
+            with st.expander(f"⚠️ {passage['code']} · {plain(passage['title'])}"):
+                quoted(passage, report)
+        if not found.get("later_passage"):
+            st.markdown("None of the known problems is new in the text.")
+    show_events(found.get("event", []), report)
+    st.subheader("Did it hold up?")
+    if not report["newer"]:
+        st.markdown("There is no quarterly report since the annual report yet.")
+        return
+    st.markdown(
+        "What became of the findings of the annual report. A quarterly report only has to tell "
+        "what has changed, so silence does not mean that a problem is over."
+    )
+    for verdict, (icon, meaning) in NEWS.items():
+        updates = [one for one in found.get("update", []) if one["verdict"] == verdict]
+        if updates:
+            st.markdown(f"{icon} **{verdict.capitalize()}: {len(updates)}.** {meaning}.")
+        for update in updates:
+            show_update(update, report)
+
+
+def show_update(update, report):
+    label = f"{update['code']} · {plain(update['title'])} · {update['of']}"
+    if update["verdict"] == "no news":
+        st.markdown(f"- {label}")
+        return
+    with st.expander(label):
+        if update.get("text"):
+            st.markdown(plain(update["text"]))
+        for row in update.get("figures", []):
+            st.markdown(f"- {plain(row)}")
+        for quote in update.get("quotes", []):
+            quoted(quote, report)
+
+
+def show_events(events, report):
+    serious = [event for event in events if event["serious"]]
+    st.markdown(
+        f"**Events since {report['filed']}: {len(events)}**, of which {len(serious)} tell of "
+        "trouble or a big change. Companies report these within days (form 8-K)."
+    )
+    for event in serious:
+        begins = plain(event["quote"][:120].rsplit(" ", 1)[0])
+        label = f"📌 {event['date']} · **{plain(event['title'])}** · {begins}… · {event['code']}"
+        with st.expander(label):
+            quoted(event, report)
+    if routine := [event for event in events if not event["serious"]]:
+        with st.expander(f"{len(routine)} routine ones"):
+            for event in routine:
+                st.markdown(f"**{event['date']} · {plain(event['title'])}** `{event['code']}`")
+                quoted(event, report)
+
+
+def show_signs(signs, report):
+    for sign in signs:
+        with st.expander(f"⚠️ {sign['code']} · {plain(sign['title'])}. {plain(sign['text'])}"):
+            if sign.get("explained"):
+                st.markdown("**The company's explanation**")
+                quoted(sign, report)
+            elif sign.get("explained") is False:
+                st.markdown("The agent looked for an explanation in the filing and found none.")
+            else:
+                st.markdown("The agent did not get to this one.")
+    if not signs:
+        st.markdown("None of the rules found anything.")
 
 
 def show_claims(claims, report):
@@ -204,17 +314,7 @@ def show_claims(claims, report):
 
 def show_flags(found, report):
     st.markdown("**Warning signs in the numbers.** Fixed rules, the same for every company.")
-    for sign in found.get("sign", []):
-        with st.expander(f"⚠️ {sign['code']} · {plain(sign['title'])}. {plain(sign['text'])}"):
-            if sign.get("explained"):
-                st.markdown("**The company's explanation**")
-                quoted(sign, report)
-            elif sign.get("explained") is False:
-                st.markdown("The agent looked for an explanation in the filing and found none.")
-            else:
-                st.markdown("The agent did not get to this one.")
-    if not found.get("sign"):
-        st.markdown("None of the rules found anything.")
+    show_signs(found.get("sign", []), report)
     st.markdown("**Problems named in the text.**")
     for passage in found.get("passage", []):
         with st.expander(f"⚠️ {passage['code']} · {plain(passage['title'])}"):
@@ -272,7 +372,24 @@ def graph(company, links):
     return "\n".join([*lines, "}"])
 
 
-def show_numbers(rows):
+def show_numbers(report):
+    parts = {}
+    for row in report["figures"]:
+        parts.setdefault(row["span"], []).append(row)
+    spans = sorted((span for span in parts if span), key=lambda span: span != report["newer_span"])
+    for span in spans:
+        st.markdown(f"**{span} to {report['newer']}**, next to the same months a year earlier")
+        show_table(parts[span])
+    if spans:
+        st.markdown("**Whole years**")
+    show_table(parts.get("", []))
+    st.caption(
+        "From the filing's own machine-readable data (XBRL). Margins, ratios and free cash flow "
+        "are worked out from it by Lumos."
+    )
+
+
+def show_table(rows):
     years = sorted({row["year"] for row in rows}, reverse=True)
     table = {}
     for row in rows:
@@ -282,10 +399,6 @@ def show_numbers(rows):
         {"": "", **dict.fromkeys(years, "–"), **table[n]} for n in figures.LABELS if n in table
     ]
     st.dataframe(ordered, hide_index=True, height="content")
-    st.caption(
-        "From the filing's own machine-readable data (XBRL). Margins, ratios and free cash flow "
-        "are worked out from it by Lumos."
-    )
 
 
 main()

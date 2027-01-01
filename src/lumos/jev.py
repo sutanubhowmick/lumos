@@ -13,6 +13,8 @@ from lumos import LumosError
 MODEL = "jev-1.16.0"  # always one exact version, so the same question gets the same kind of answer
 PRICE = 0.042 / 1_000_000  # dollars per input token; answers are free
 AT_ONCE = 8  # requests at the same time
+WORSE = 0.8  # the same for saying that something got worse since the annual report
+SAME = 0.6  # newer text only counts as news about a finding above this
 SURE = 0.7  # a claim is only called contradicted above this: a false accusation is the worst error
 
 # Each question: what is asked, when the answer is yes, when it is no.
@@ -83,6 +85,50 @@ DEPENDS = {
         "hurt the company",
         "It only mentions `name`, or is about a rival, a danger in general or another company, or "
         "`name` is a general word such as suppliers, partners or third parties without a share",
+    )
+}
+# What became of a finding of the annual report, judged by what the company filed later.
+FOLLOWS = {
+    "same": (
+        "Are `newer_text` and `newer_numbers` about the same matter as `finding`?",
+        "They are about the same problem, case, risk, measure, product, customer or cause, at a "
+        "later time",
+        "They are about another matter or another part of the company, or only about such matters "
+        "in general",
+    ),
+    "worse": (
+        "Do `newer_text` and `newer_numbers` show that the matter in `finding` became worse for "
+        "the company?",
+        "A problem grew or had new bad consequences, or something that went well or was growing "
+        "according to `finding` now goes less well, grows more slowly or falls",
+        "It stayed as it was, went better, or they do not show how it changed. Or `finding` is "
+        "about something that was done once, such as a sale or a purchase, or about costs that "
+        "rise because the company sells more or grows",
+    ),
+    "over": (
+        "Does `newer_text` say that the problem in `finding` is over?",
+        "The problem was settled, repaired, paid, dismissed, withdrawn or ended, and nothing of it "
+        "is left open",
+        "A part of it is still open, it is only expected to end, or `finding` is not about a "
+        "problem",
+    ),
+    "still": (
+        "Do `newer_text` and `newer_numbers` show that what `finding` says is still so?",
+        "The same problem, risk, dependence, growth or cause is there in the newer months too",
+        "It ended, turned around, or they do not show whether it is still so",
+    ),
+}
+EVENT = {
+    "serious": (
+        "Does `event` tell of trouble or of a big change at `company`?",
+        "The chief executive, the finance chief or another top officer leaves, retires or is "
+        "replaced, a director leaves because of a disagreement, or the company tells of a lawsuit, "
+        "an investigation, a fine, a recall, an accident, an attack, a loss, a default, a lost "
+        "contract, job cuts, or of a merger or the purchase, sale or closing of a large business, "
+        "even if it is only planned",
+        "It is routine: results or a presentation were published, loans or bonds were arranged, "
+        "a dividend or a buyback was set, shareholders voted, pay was decided, somebody who only "
+        "sits on the board was elected or leaves in the normal way, or an agreement was renewed",
     )
 }
 NEW_RISK = {
@@ -185,6 +231,26 @@ CHECKS = {
 }
 
 
+def in_months(questions):
+    """The same questions about the months of a 10-Q in place of a year."""
+    words = {
+        "in the year of this report": "in the `months` up to `year_end`",
+        "in the year that ended on `year_end`": "in the `months` up to `year_end`",
+        "in the year of the report": "in the months that `sign` is about",
+        "about an earlier year": "about an earlier time",
+    }
+
+    def changed(part):
+        for a_year, months in words.items():
+            part = part.replace(a_year, months)
+        return part
+
+    return {name: tuple(changed(part) for part in parts) for name, parts in questions.items()}
+
+
+LATER_CHECKS = in_months(CHECKS)
+
+
 class Jev:
     """Asks many questions at once, saves every answer, and counts what they cost."""
 
@@ -249,6 +315,17 @@ def verdict(answer):
         return "no data"
     if answer["agrees"] >= 0.5:
         return "supported"
+    return "unclear"
+
+
+def follow_up(answer):
+    """What Jev's answers about a finding and the newer filings mean together."""
+    if answer["over"] >= SURE and max(answer["worse"], answer["still"]) < 0.5:
+        return "resolved"
+    if answer["worse"] >= WORSE:
+        return "got worse"
+    if answer["still"] >= 0.5:
+        return "still true"
     return "unclear"
 
 

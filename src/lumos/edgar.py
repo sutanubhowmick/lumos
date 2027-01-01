@@ -1,4 +1,4 @@
-"""Everything Lumos downloads from the SEC: a company, its 10-K filings and its numbers."""
+"""Everything Lumos downloads from the SEC: a company, its filings and its numbers."""
 
 import os
 import re
@@ -7,7 +7,7 @@ import time
 import requests
 
 from lumos import LumosError
-from lumos.filing import Filing, to_text
+from lumos.filing import Filing, Newer, to_text
 
 DATA = "https://data.sec.gov"
 ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
@@ -76,14 +76,37 @@ class Edgar:
 
     def read(self, company, report):
         """Downloads one 10-K and returns it as a Filing."""
-        folder = f"{ARCHIVES}/{company['cik']}/{report['accession'].replace('-', '')}"
-        url = f"{folder}/{report['document']}"
+        folder, url = _address(company, report)
         filing = Filing(to_text(self.get(url).text), url=url, **report)
         if len(filing.sections.get("Item 7", "")) < SHORT:
             # Some companies put the discussion and the statements into a separate exhibit.
             for name in self._exhibits(folder, report["accession"]):
                 filing.add("Exhibit 13", to_text(self.get(f"{folder}/{name}").text))
         return filing
+
+    def since(self, company, report):
+        """What came after a 10-K: the 10-Qs, and the 8-Ks with late notices. Newest first."""
+        listing = company["filings"]["recent"]
+        quarters = [q for q in _pick(listing, "10-Q") if q["period"] > report["period"]]
+        events = [
+            event
+            for form in ("8-K", "NT 10-K", "NT 10-Q")
+            for event in _pick(listing, form, details=True)
+            if event["filed"] > report["filed"]
+        ]
+        return quarters, sorted(events, key=lambda event: event["filed"], reverse=True)
+
+    def read_newer(self, company, quarter):
+        """Downloads a 10-Q. Without one it is empty, and 8-Ks can still be added to it."""
+        if not quarter:
+            return Newer()
+        _, url = _address(company, quarter)
+        return Newer(to_text(self.get(url).text), url=url, **quarter)
+
+    def read_event(self, company, event):
+        """Downloads one 8-K. Returns its text and its address."""
+        _, url = _address(company, event)
+        return to_text(self.get(url).text), url
 
     def _exhibits(self, folder, accession):
         """The documents that the SEC's page about this filing marks as exhibit 13."""
@@ -98,19 +121,24 @@ class Edgar:
         return self.get(f"{DATA}/api/xbrl/companyfacts/CIK{company['cik']:010d}.json").json()
 
 
-def _pick(listing, form):
-    rows = zip(
-        listing["form"],
-        listing["accessionNumber"],
-        listing["primaryDocument"],
-        listing["reportDate"],
-        listing["filingDate"],
-        strict=True,
-    )
+def _address(company, report):
+    folder = f"{ARCHIVES}/{company['cik']}/{report['accession'].replace('-', '')}"
+    return folder, f"{folder}/{report['document']}"
+
+
+def _pick(listing, form, details=False):
+    names = {
+        "accession": "accessionNumber",
+        "document": "primaryDocument",
+        "period": "reportDate",
+        "filed": "filingDate",
+    }
+    if details:
+        names |= {"form": "form", "items": "items"}
     return [
-        {"accession": accession, "document": document, "period": period, "filed": filed}
-        for name, accession, document, period, filed in rows
-        if name == form and document
+        {name: listing[column][i] for name, column in names.items()}
+        for i, this in enumerate(listing["form"])
+        if this == form and listing["primaryDocument"][i]
     ]
 
 

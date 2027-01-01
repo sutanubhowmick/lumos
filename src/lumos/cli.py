@@ -27,12 +27,22 @@ def show(number):
     with closing(store.open_db()) as db:
         report = store.report(db, number)
     print(f"\n{report['company']}, year to {report['period']}\n")
-    for point in report["points"]:
-        print(f"- {point['text']} [{', '.join(point['based_on']) or 'reported numbers'}]")
+    write(point for point in report["points"] if not point["since"])
+    if since := [point for point in report["points"] if point["since"]]:
+        newest = (
+            f"newest 10-Q: {report['newer']}, not audited" if report["newer"] else "no 10-Q yet"
+        )
+        print(f"\nSince {report['period']} ({newest})\n")
+        write(since)
     results = Counter(f["verdict"] for f in report["findings"] if f["kind"] == "claim")
     said = ", ".join(f"{count} {name}" for name, count in results.most_common())
     print(f"\nClaims checked: {said or 'none'}. Cost: ${report['cost']:.2f}.")
     print("The evidence is saved in lumos.db. See it with: lumos app")
+
+
+def write(points):
+    for point in points:
+        print(f"- {point['text']} [{', '.join(point['based_on']) or 'reported numbers'}]")
 
 
 def app(options):
@@ -46,7 +56,7 @@ def main(arguments=None):
     parser.add_argument("--version", action="version", version=f"lumos {__version__}")
     commands = parser.add_subparsers(title="commands", required=True)
 
-    one = commands.add_parser("investigate", help="check a company's newest 10-K")
+    one = commands.add_parser("investigate", help="check a company's newest 10-K and newer filings")
     one.add_argument("ticker", help="for example KO")
     one.add_argument("--limit", type=float, default=1.0, help="stop at this many dollars (1.00)")
     one.add_argument("--env", default=".env", help="the file with your keys (.env)")

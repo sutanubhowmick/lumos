@@ -8,7 +8,7 @@ from pathlib import Path
 from lumos import LumosError
 
 FILE = "lumos.db"
-VERSION = 1
+VERSION = 2
 
 TABLES = """
 CREATE TABLE investigations (
@@ -24,27 +24,35 @@ CREATE TABLE investigations (
     status   TEXT NOT NULL DEFAULT 'running',  -- running, done, stopped
     problem  TEXT NOT NULL DEFAULT '',
     cost     REAL NOT NULL DEFAULT 0,
-    judged   INTEGER NOT NULL DEFAULT 0  -- how many times Jev was asked
+    judged   INTEGER NOT NULL DEFAULT 0,  -- how many times Jev was asked
+    -- The newest 10-Q. '' if there is none, and NULL if Lumos did not look for one (before 0.2.0).
+    newer       TEXT,  -- the last day it is about
+    newer_filed TEXT,
+    newer_url   TEXT,
+    newer_span  TEXT   -- what it covers since the fiscal year began, such as '9 months'
 );
 CREATE TABLE figures (
     investigation INTEGER NOT NULL REFERENCES investigations (id),
     name  TEXT NOT NULL,
     year  TEXT NOT NULL,
     value REAL NOT NULL,
-    unit  TEXT NOT NULL
+    unit  TEXT NOT NULL,
+    span  TEXT NOT NULL DEFAULT ''  -- '' for a whole year, or a part of one such as '9 months'
 );
 -- Everything Lumos found. `code` is how the summary points to it, such as C3.
 CREATE TABLE findings (
     investigation INTEGER NOT NULL REFERENCES investigations (id),
     code TEXT NOT NULL,
-    kind TEXT NOT NULL,  -- claim, sign, missing, passage, new, gone, link, quote
+    kind TEXT NOT NULL,  -- claim, sign, missing, passage, new, gone, link, quote,
+                         -- and after the 10-K: update, later_sign, later_passage, event
     data TEXT NOT NULL,  -- JSON
     PRIMARY KEY (investigation, code)
 );
 CREATE TABLE points (
     investigation INTEGER NOT NULL REFERENCES investigations (id),
     text     TEXT NOT NULL,
-    based_on TEXT NOT NULL  -- JSON list of codes
+    based_on TEXT NOT NULL,  -- JSON list of codes
+    since    INTEGER NOT NULL DEFAULT 0  -- 1 if it is about the time after the 10-K
 );
 CREATE TABLE steps (
     investigation INTEGER NOT NULL REFERENCES investigations (id),
@@ -59,6 +67,15 @@ CREATE TABLE jev_answers (
 ) WITHOUT ROWID;
 """
 
+FROM_VERSION_1 = """
+ALTER TABLE investigations ADD COLUMN newer TEXT;
+ALTER TABLE investigations ADD COLUMN newer_filed TEXT;
+ALTER TABLE investigations ADD COLUMN newer_url TEXT;
+ALTER TABLE investigations ADD COLUMN newer_span TEXT;
+ALTER TABLE figures ADD COLUMN span TEXT NOT NULL DEFAULT '';
+ALTER TABLE points ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+"""
+
 
 def open_db(folder="."):
     path = Path(folder).expanduser() / FILE
@@ -66,13 +83,23 @@ def open_db(folder="."):
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode = WAL")
     db.execute("PRAGMA synchronous = NORMAL")
-    version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 0:
-        db.executescript(f"BEGIN; {TABLES} PRAGMA user_version = {VERSION}; COMMIT;")
-    elif version != VERSION:
+    if db.execute("PRAGMA user_version").fetchone()[0] in (0, 1):
+        _prepare(db)
+    if db.execute("PRAGMA user_version").fetchone()[0] != VERSION:
         db.close()
         raise LumosError(f"This database was made by another version of Lumos: {path}")
     return db
+
+
+def _prepare(db):
+    """Makes the tables, or brings a file from Lumos 0.1.0 up to date and keeps its reports."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")  # another Lumos may be doing the same right now
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version in (0, 1):
+            for statement in (FROM_VERSION_1 if version else TABLES).split(";\n"):
+                db.execute(statement)
+            db.execute(f"PRAGMA user_version = {VERSION}")
 
 
 def _now():
@@ -106,15 +133,25 @@ def end(db, number, status, cost, judged, problem=""):
         )
 
 
+def save_newer(db, number, filing, span):
+    """Notes which 10-Q was read, if there was one."""
+    with db:
+        db.execute(
+            "UPDATE investigations SET newer = ?, newer_filed = ?, newer_url = ?, newer_span = ? "
+            "WHERE id = ?",
+            (filing.period, filing.filed, filing.url, span, number),
+        )
+
+
 def save_figures(db, number, figures):
     rows = [
-        (number, name, year, value, figures.units[name])
+        (number, name, year, value, figures.units[name], figures.span)
         for name, values in figures.years.items()
         for year, value in zip(figures.ends, values, strict=True)
         if value is not None
     ]
     with db:
-        db.executemany("INSERT INTO figures VALUES (?, ?, ?, ?, ?)", rows)
+        db.executemany("INSERT INTO figures VALUES (?, ?, ?, ?, ?, ?)", rows)
 
 
 def save_finding(db, number, code, kind, data):
@@ -125,11 +162,11 @@ def save_finding(db, number, code, kind, data):
         )
 
 
-def save_points(db, number, points):
+def save_points(db, number, points, since=False):
     with db:
         db.executemany(
-            "INSERT INTO points VALUES (?, ?, ?)",
-            [(number, p["text"], json.dumps(p["based_on"])) for p in points],
+            "INSERT INTO points VALUES (?, ?, ?, ?)",
+            [(number, p["text"], json.dumps(p["based_on"]), since) for p in points],
         )
 
 
